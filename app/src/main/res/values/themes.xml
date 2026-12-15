@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AppCompat parent is required by the Cast MediaRouteButton -->
+    <style name="Theme.Melodia" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="mediaRouteButtonTint">?attr/colorControlNormal</item>
+    </style>
+    <!-- Cast button tint for Compose-controlled light/dark (independent of the system night mode) -->
+    <style name="ThemeOverlay.Melodia.CastDark" parent="">
+        <item name="mediaRouteButtonTint">#FFFFFFFF</item>
+    </style>
+    <style name="ThemeOverlay.Melodia.CastLight" parent="">
+        <item name="mediaRouteButtonTint">#FF1C1B1F</item>
+    </style>
+</resources>

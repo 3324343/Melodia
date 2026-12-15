@@ -1,0 +1,70 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "com.melodia.player"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.melodia.player"
+        minSdk = 29
+        targetSdk = 36
+        versionCode = 1
+        versionName = "1.0"
+    }
+    buildTypes {
+        release {
+            // Release builds are far faster than debug (no debuggable overhead, R8-optimised Compose).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Signed with the debug key so it installs without creating your own keystore.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures { compose = true }
+    packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
+}
+
+dependencies {
+    // Compose + Material 3 (Expressive APIs live in 1.4.0+)
+    implementation(platform("androidx.compose:compose-bom:2025.09.00"))
+    implementation("androidx.compose.material3:material3:1.4.0")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.appcompat:appcompat:1.7.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
+    implementation("androidx.documentfile:documentfile:1.1.0")
+
+    // Playback + media session + Cast
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("androidx.media3:media3-session:1.8.0")
+    implementation("androidx.media3:media3-cast:1.8.0")
+    implementation("androidx.mediarouter:mediarouter:1.8.1")
+    implementation("com.google.android.gms:play-services-cast-framework:22.1.0")
+
+    // Album art + tiny LAN HTTP server (lets a Cast device pull local files)
+    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
+
+    // Dominant-colour extraction from album art
+    implementation("androidx.palette:palette:1.0.0")
+
+    // Optional FFmpeg audio decoders (Media3 publishes no official prebuilt artifact, so this uses the
+    // Jellyfin build). Opt in with melodia.ffmpeg=true in gradle.properties. Its version must match
+    // your Media3 version: set melodia.ffmpegVersion accordingly.
+    if (project.findProperty("melodia.ffmpeg") == "true") {
+        implementation(
+            "org.jellyfin.media3:media3-ffmpeg-decoder:" + (project.findProperty("melodia.ffmpegVersion") ?: "1.8.0+1")
+        )
+    }
+}
