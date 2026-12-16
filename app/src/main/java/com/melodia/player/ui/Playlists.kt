@@ -222,6 +222,17 @@ fun AddToPlaylistDialog(vm: PlayerViewModel, song: Song, onDismiss: () -> Unit) 
             LazyColumn {
                 item {
                     ListItem(
+                        headlineContent = { Text("Edit tags") },
+                        leadingContent = { Icon(Icons.Rounded.Edit, null) },
+                        colors = transparentItem,
+                        modifier = Modifier.clickable {
+                            vm.openTagEditor(song)
+                            onDismiss()
+                        }
+                    )
+                }
+                item {
+                    ListItem(
                         headlineContent = { Text("Play next") },
                         leadingContent = { Icon(Icons.Rounded.PlaylistPlay, null) },
                         colors = transparentItem,

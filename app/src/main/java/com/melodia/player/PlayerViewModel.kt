@@ -2,7 +2,12 @@ package com.melodia.player
 
 import android.app.Application
 import android.content.ComponentName
+import android.app.RecoverableSecurityException
+import android.content.IntentSender
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,6 +23,11 @@ import com.melodia.player.data.ExportFormat
 import com.melodia.player.data.HistoryIo
 import com.melodia.player.data.HistoryStore
 import com.melodia.player.data.PendingImport
+import com.melodia.player.data.TAG_EDITABLE
+import com.melodia.player.data.TagBackend
+import com.melodia.player.data.UNKNOWN_ALBUM
+import com.melodia.player.data.UNKNOWN_ARTIST
+import com.melodia.player.data.UNKNOWN_GENRE
 import com.melodia.player.data.PlaybackSettings
 import com.melodia.player.data.PlaybackSettingsStore
 import com.melodia.player.data.LibraryIndex
@@ -44,6 +54,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -67,6 +78,16 @@ data class QueueState(
     val items: List<QueueEntry> = emptyList(),
     val currentKey: String? = null,
     val shuffle: Boolean = false,
+)
+
+/** State of the tag editor dialog. [original] holds every property read from the file. */
+data class TagEditorState(
+    val song: Song,
+    val loading: Boolean = true,
+    val saving: Boolean = false,
+    val supported: Boolean = true,
+    val original: Map<String, List<String>> = emptyMap(),
+    val error: String? = null,
 )
 
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
@@ -183,6 +204,176 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun saveQueueAsPlaylist(name: String) {
         val ids = queue.value.items.sortedBy { it.windowIndex }.map { it.id }
         createPlaylist(name, ids)
+    }
+
+    // ---- tag editor ----
+    val tagEditor = MutableStateFlow<TagEditorState?>(null)
+    /** Asks the UI to show Android's "allow this app to modify this file?" prompt. */
+    val tagWriteRequest = MutableStateFlow<IntentSender?>(null)
+    private var pendingTagEdits: Map<String, String> = emptyMap()
+    private var askedWriteAccess = false
+    private var resumeAfterEdit = false
+
+    fun openTagEditor(song: Song) {
+        val ext = song.fileName.substringAfterLast('.', "").lowercase()
+        when {
+            !TagBackend.available -> tagEditor.value = TagEditorState(
+                song, loading = false, supported = false,
+                error = "The tag editor needs TagLib, which isn't included in this build (see melodia.taglib in gradle.properties)."
+            )
+            ext !in TAG_EDITABLE -> tagEditor.value = TagEditorState(
+                song, loading = false, supported = false,
+                error = "${ext.uppercase()} files can't store tags. Tags can be edited in MP3, FLAC, M4A, Ogg, Opus and WAV files."
+            )
+            else -> {
+                tagEditor.value = TagEditorState(song)
+                viewModelScope.launch(Dispatchers.IO) {
+                    val props = runCatching { TagBackend.read(getApplication(), song.uri) }.getOrNull()
+                    tagEditor.update { st ->
+                        when {
+                            st == null || st.song.id != song.id -> st
+                            props == null -> st.copy(loading = false, error = "Couldn't read the tags of this file.")
+                            else -> st.copy(loading = false, original = props)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun closeTagEditor() {
+        tagEditor.value = null
+        tagWriteRequest.value = null
+        pendingTagEdits = emptyMap()
+    }
+
+    /** [edits] holds only the fields the user changed (property name -> new text; blank removes the field). */
+    fun saveTags(edits: Map<String, String>) {
+        val st = tagEditor.value ?: return
+        if (st.loading || st.saving || !st.supported || edits.isEmpty()) return
+        pendingTagEdits = edits
+        askedWriteAccess = false
+        tagEditor.value = st.copy(saving = true, error = null)
+        viewModelScope.launch(Dispatchers.IO) { performTagSave() }
+    }
+
+    /** Result of Android's write-access prompt. */
+    fun onTagWriteResult(granted: Boolean) {
+        if (granted) viewModelScope.launch(Dispatchers.IO) { performTagSave() }
+        else viewModelScope.launch { failTagSave("Permission to modify the file was denied.") }
+    }
+
+    private suspend fun performTagSave() {
+        val st = tagEditor.value ?: return
+        val song = st.song
+        // TagLib may rewrite the whole file, so a playing file is paused while it changes.
+        withContext(Dispatchers.Main) {
+            val c = controller
+            if (c != null && !resumeAfterEdit && c.isPlaying && c.currentMediaItem?.mediaId == song.id.toString()) {
+                resumeAfterEdit = true
+                c.pause()
+            }
+        }
+        // TagLib replaces all properties with the map it gets: start from what the file has, apply the edits.
+        val merged = LinkedHashMap<String, List<String>>(st.original)
+        for ((key, text) in pendingTagEdits) {
+            val t = text.trim()
+            if (t.isEmpty()) merged.remove(key) else merged[key] = listOf(t)
+        }
+        val outcome = runCatching { TagBackend.write(getApplication(), song.uri, merged) }
+        val error = outcome.exceptionOrNull()
+        when {
+            error is SecurityException -> {
+                val sender = if (askedWriteAccess) null else writeRequestFor(song.uri, error)
+                if (sender == null) failTagSave("Android didn't allow changing this file.")
+                else {
+                    askedWriteAccess = true
+                    tagWriteRequest.value = sender // the UI shows the prompt, then calls onTagWriteResult
+                }
+            }
+            error != null -> failTagSave("Couldn't save: ${error.message ?: "unknown error"}")
+            outcome.getOrNull() != true -> failTagSave("TagLib couldn't write to this file.")
+            else -> onTagsSaved(song, merged)
+        }
+    }
+
+    private fun writeRequestFor(uri: Uri, e: SecurityException): IntentSender? {
+        if (e is RecoverableSecurityException) return e.userAction.actionIntent.intentSender // Android 10
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) { // Android 11+
+            MediaStore.createWriteRequest(getApplication<Application>().contentResolver, listOf(uri)).intentSender
+        } else null
+    }
+
+    private suspend fun failTagSave(message: String) {
+        withContext(Dispatchers.Main) {
+            tagEditor.update { it?.copy(saving = false, error = message) }
+            if (resumeAfterEdit) { controller?.play(); resumeAfterEdit = false }
+        }
+    }
+
+    private suspend fun onTagsSaved(song: Song, merged: Map<String, List<String>>) {
+        val updated = songWithTags(song, merged)
+        withContext(Dispatchers.Main) {
+            // Show the new tags immediately; the MediaStore rescan below confirms them a moment later.
+            rawSongs.value = rawSongs.value.map { if (it.id == song.id) updated else it }
+            byId.value = byId.value + (song.id to updated)
+            refreshQueueEntries(updated)
+            if (now.value.song?.id == song.id) lyricsFor = null // embedded lyrics may have changed
+            sync()
+            tagEditor.value = null
+            pendingTagEdits = emptyMap()
+        }
+        messages.tryEmit("Tags saved")
+        rescanFile(song)
+    }
+
+    /** Reloads every queue entry of this song so the player stops using the old file layout. */
+    private fun refreshQueueEntries(song: Song) {
+        val c = controller ?: return
+        val cur = c.currentMediaItemIndex
+        val pos = c.currentPosition
+        var reloadedCurrent = false
+        for (i in 0 until c.mediaItemCount) {
+            if (c.getMediaItemAt(i).mediaId == song.id.toString()) {
+                c.replaceMediaItem(i, song.toMediaItem())
+                if (i == cur) reloadedCurrent = true
+            }
+        }
+        if (reloadedCurrent) {
+            c.seekTo(cur, pos)
+            if (resumeAfterEdit) c.play()
+        }
+        resumeAfterEdit = false
+    }
+
+    private fun songWithTags(s: Song, p: Map<String, List<String>>): Song {
+        fun first(key: String) = p[key]?.firstOrNull()?.trim().orEmpty()
+        val artist = first("ARTIST").ifBlank { UNKNOWN_ARTIST }
+        return s.copy(
+            title = first("TITLE").ifBlank { s.fileName.substringBeforeLast('.') },
+            artist = artist,
+            album = first("ALBUM").ifBlank { UNKNOWN_ALBUM },
+            albumArtist = first("ALBUMARTIST").ifBlank { artist },
+            genre = first("GENRE").ifBlank { UNKNOWN_GENRE },
+            year = Regex("\\d{4}").find(first("DATE"))?.value?.toIntOrNull() ?: 0,
+            track = first("TRACKNUMBER").substringBefore('/').trim().toIntOrNull() ?: 0,
+            disc = first("DISCNUMBER").substringBefore('/').trim().toIntOrNull() ?: 0,
+        )
+    }
+
+    /** Asks Android to re-read the file so MediaStore (and so the library) picks up the new tags. */
+    @Suppress("DEPRECATION")
+    private fun rescanFile(song: Song) {
+        val app = getApplication<Application>()
+        val path = runCatching {
+            app.contentResolver.query(song.uri, arrayOf(MediaStore.Audio.Media.DATA), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull()
+        if (path != null) {
+            MediaScannerConnection.scanFile(app, arrayOf(path), arrayOf(song.mime)) { _, _ -> refresh() }
+        } else {
+            viewModelScope.launch { delay(1_500); refresh() }
+        }
     }
 
     // ---- history import / export ----

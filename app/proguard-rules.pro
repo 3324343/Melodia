@@ -9,3 +9,7 @@
 -dontwarn fi.iki.elonen.**
 -dontwarn org.slf4j.**
 -dontwarn javax.annotation.**
+
+# TagLib is called from native code through JNI
+-keep class com.kyant.taglib.** { *; }
+-dontwarn com.kyant.taglib.**

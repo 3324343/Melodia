@@ -50,9 +50,6 @@ fun BackupCard(vm: PlayerViewModel) {
         val uri = r.data?.data
         if (r.resultCode == Activity.RESULT_OK && uri != null) vm.prepareImport(uri)
     }
-    LaunchedEffect(Unit) {
-        vm.messages.collect { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
-    }
 
     fun startExport(format: ExportFormat) {
         chooseExport = false

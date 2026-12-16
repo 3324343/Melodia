@@ -1,5 +1,6 @@
 package com.melodia.player.ui
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -23,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,6 +51,9 @@ fun MelodiaApp(
     val theme by vm.theme.collectAsStateWithLifecycle()
     val artSeed by vm.artSeed.collectAsStateWithLifecycle()
     val anim = theme.animations
+    val editor by vm.tagEditor.collectAsStateWithLifecycle()
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) { vm.messages.collect { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() } }
 
     BackHandler(enabled = showNow || (tab == 0 && libNav.canGoBack) || (tab == 1 && openPlaylist != null)) {
         when {
@@ -97,6 +102,8 @@ fun MelodiaApp(
                 NowPlayingScreen(vm, onClose = { showNow = false }, onPickFolder, onImportLrc)
             }
         }
+
+        editor?.let { TagEditorDialog(vm, it) }
     }
 }
 

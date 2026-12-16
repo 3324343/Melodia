@@ -4,6 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Tag editor backend: TagLib for Android. Set melodia.taglib=false in gradle.properties to build without it.
+val taglibEnabled = project.findProperty("melodia.taglib") != "false"
+
 android {
     namespace = "com.melodia.player"
     compileSdk = 36
@@ -30,6 +33,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    sourceSets {
+        // The real TagLib backend, or a stub with the same API when TagLib is switched off.
+        getByName("main").java.srcDir(if (taglibEnabled) "src/taglib/kotlin" else "src/notaglib/kotlin")
+    }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
 }
 
@@ -58,6 +65,11 @@ dependencies {
 
     // Dominant-colour extraction from album art
     implementation("androidx.palette:palette:1.0.0")
+
+    // TagLib (C++) for Android: reads/writes MP3, FLAC, M4A, Ogg, Opus and WAV tags.
+    if (taglibEnabled) {
+        implementation("io.github.kyant0:taglib:" + (project.findProperty("melodia.taglibVersion") ?: "1.0.+"))
+    }
 
     // Optional FFmpeg audio decoders (Media3 publishes no official prebuilt artifact, so this uses the
     // Jellyfin build). Opt in with melodia.ffmpeg=true in gradle.properties. Its version must match
