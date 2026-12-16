@@ -15,8 +15,24 @@ android {
         applicationId = "com.melodia.player"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        // CI passes these (-Pmelodia.versionName / -Pmelodia.versionCode); local builds use the defaults.
+        versionCode = (project.findProperty("melodia.versionCode") as String?)?.toIntOrNull() ?: 1
+        versionName = (project.findProperty("melodia.versionName") as String?) ?: "1.0"
+    }
+    // Release signing comes from the environment (GitHub Actions) or gradle properties. Without a keystore the
+    // release build falls back to the debug key, so it still installs.
+    val releaseKeystore = System.getenv("MELODIA_KEYSTORE") ?: project.findProperty("melodia.keystore") as String?
+    signingConfigs {
+        if (releaseKeystore != null && file(releaseKeystore).exists()) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("MELODIA_KEYSTORE_PASSWORD")
+                    ?: project.findProperty("melodia.keystorePassword") as String?
+                keyAlias = System.getenv("MELODIA_KEY_ALIAS") ?: project.findProperty("melodia.keyAlias") as String?
+                keyPassword = System.getenv("MELODIA_KEY_PASSWORD")
+                    ?: project.findProperty("melodia.keyPassword") as String?
+            }
+        }
     }
     buildTypes {
         release {
@@ -24,8 +40,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the debug key so it installs without creating your own keystore.
-            signingConfig = signingConfigs.getByName("debug")
+            // Your own key when configured, otherwise the debug key so it installs without a keystore.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {

@@ -24,6 +24,7 @@ synced lyrics, Chromecast, a tag editor, and detailed listening statistics that 
 - [Requirements](#requirements)
 - [Build and install](#build-and-install)
 - [Build options](#build-options)
+- [Continuous integration](#continuous-integration-github-actions)
 - [Permissions](#permissions)
 - [Where your data lives](#where-your-data-lives)
 - [Architecture](#architecture)
@@ -178,6 +179,71 @@ Notes:
   add support for container formats such as WMA or APE.
 - Switching `melodia.taglib` swaps a source set (`app/src/taglib` vs `app/src/notaglib`), so the project always
   compiles either way.
+
+---
+
+## Continuous integration (GitHub Actions)
+
+`.github/workflows/build-apk.yml` builds the app on GitHub's servers, so you get an installable APK without opening
+Android Studio.
+
+![Build APK](https://github.com/OWNER/REPO/actions/workflows/build-apk.yml/badge.svg)
+<!-- Replace OWNER/REPO with your repository to make the badge work. -->
+
+### What runs when
+
+| Trigger | What happens |
+|---|---|
+| Push to `main` / `master`, or a pull request | Builds the **debug** APK and uploads it as a workflow artifact |
+| Push a tag like `v1.2.0` | Builds the **release** APK and publishes it, with a `SHA256SUMS.txt`, as a GitHub Release (a tag with a `-`, such as `v1.2.0-beta1`, is marked as a pre-release) |
+| *Actions > Build APK > Run workflow* | Choose **debug**, **release** or **both**, and whether to include TagLib and FFmpeg |
+
+Download debug builds from the run's **Artifacts** section (kept for 30 days). Each run also prints the APK sizes and
+checksums in its summary. The version name comes from the tag (`v1.2.0` becomes `1.2.0`) and the version code is the
+run number, so every build can update the previous one.
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0     # builds and publishes the release
+```
+
+### Signing releases with your own key
+
+Without any setup the release APK is signed with the **debug key** (the log shows a warning). That is fine for
+testing, but an app signed that way can't be updated by a build signed with a different key. For real releases, create
+a keystore once:
+
+```bash
+keytool -genkeypair -v -keystore melodia-release.jks -alias melodia \
+        -keyalg RSA -keysize 2048 -validity 10000
+base64 -w0 melodia-release.jks      # macOS: base64 -i melodia-release.jks
+```
+
+Then add four **repository secrets** (*Settings > Secrets and variables > Actions*):
+
+| Secret | Value |
+|---|---|
+| `KEYSTORE_BASE64` | the base64 text printed above |
+| `KEYSTORE_PASSWORD` | the keystore password |
+| `KEY_ALIAS` | `melodia` (or the alias you chose) |
+| `KEY_PASSWORD` | the key password |
+
+Keep a safe backup of the `.jks` file and its passwords: if you lose them, nobody can install an update over your
+app. Never commit the keystore (`.gitignore` already excludes `*.jks`). Secrets are not available to pull requests
+from forks, so those builds only produce debug APKs.
+
+To sign a release on your own machine, set `MELODIA_KEYSTORE`, `MELODIA_KEYSTORE_PASSWORD`, `MELODIA_KEY_ALIAS` and
+`MELODIA_KEY_PASSWORD` in the environment (or the matching `melodia.*` Gradle properties) and run
+`./gradlew assembleRelease`.
+
+### Notes
+
+- The workflow installs Gradle 8.14.3 itself, so it works even though the repository has no Gradle wrapper JAR.
+  You can generate and commit one with `gradle wrapper` if you prefer.
+- If the TagLib dependency can't be resolved, run the workflow manually with **Include TagLib** switched off, or set
+  `melodia.taglib=false` in `gradle.properties`.
+- When a build fails, the **build-reports** artifact contains Gradle's reports, and the `e:` lines in the log show the
+  Kotlin compile errors.
 
 ---
 
